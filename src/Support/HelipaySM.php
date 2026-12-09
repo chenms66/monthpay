@@ -45,10 +45,12 @@ class HelipaySM
         $cert = @openssl_x509_read($pem);
         if ($cert !== false) {
             $prevHandler = set_error_handler(function () { return true; });
-            $keyDetail = openssl_pkey_get_details($cert);
+            $publicKey = openssl_pkey_get_public($cert);
+            $keyDetail = $publicKey !== false ? openssl_pkey_get_details($publicKey) : false;
             restore_error_handler();
-            if ($keyDetail !== false && isset($keyDetail['ec']['x']) && isset($keyDetail['ec']['y'])) {
-                return $keyDetail['ec']['x'] . $keyDetail['ec']['y'];
+            if ($keyDetail !== false && isset($keyDetail['ec']['x'], $keyDetail['ec']['y'])) {
+                return str_pad(bin2hex($keyDetail['ec']['x']), 64, '0', STR_PAD_LEFT)
+                    . str_pad(bin2hex($keyDetail['ec']['y']), 64, '0', STR_PAD_LEFT);
             }
         }
 
@@ -118,7 +120,7 @@ class HelipaySM
             if ($privateKey !== false) {
                 $keyDetail = openssl_pkey_get_details($privateKey);
                 if ($keyDetail !== false && isset($keyDetail['ec']['d'])) {
-                    return $keyDetail['ec']['d'];
+                    return str_pad(bin2hex($keyDetail['ec']['d']), 64, '0', STR_PAD_LEFT);
                 }
             }
         }
