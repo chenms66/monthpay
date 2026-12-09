@@ -231,12 +231,20 @@ class DxmGateway extends AbstractGateway
      */
     protected function request(array $params, string $url, string $action, string $method = 'post')
     {
-        $this->logRequest($action.'明文用户信息:', $this->decryptFields($params));
-        $this->logRequest($action, $params);
-        $result = $method === 'post'
-            ? Utils::httpCurl($url, $params)
-            : Utils::curl_get($url, $params);
-        $this->logResponse($action, $result);
+        $requestLog = [
+            '明文用户信息' => $this->decryptFields($params),
+            '请求参数' => $params,
+        ];
+        $requestTime = date('c');
+        try {
+            $result = $method === 'post'
+                ? Utils::httpCurl($url, $params)
+                : Utils::curl_get($url, $params);
+        } catch (\Throwable $exception) {
+            $this->logExchangeError($action, $requestLog, $exception->getMessage(), $requestTime);
+            throw $exception;
+        }
+        $this->logExchange($action, $requestLog, $result, $requestTime);
         $res = json_decode($result,true);
 
         if (!is_array($res)) {

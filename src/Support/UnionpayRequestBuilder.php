@@ -55,10 +55,14 @@ class UnionpayRequestBuilder
     /** @var \BaiGe\MonthPay\Log\LogService */
     private $log;
 
-    public function __construct(array $config, $log)
+    /** @var callable|null */
+    private $logExchange;
+
+    public function __construct(array $config, $log, ?callable $logExchange = null)
     {
         $this->config = $config;
         $this->log = $log;
+        $this->logExchange = $logExchange;
     }
 
     // =====================================================================
@@ -91,20 +95,28 @@ class UnionpayRequestBuilder
             'signature' => $signature,
         ];
 
-        $this->log->info('请求 accessToken 参数: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
-        $result = self::httpPostJson($url, $body);
-        $this->log->info('请求 accessToken 返回: ' . $result);
+        $result = null;
+        $requestTime = date('c');
 
-        $res = json_decode($result, true);
-        if (!is_array($res)) {
-            throw new MonthPayException('获取 accessToken 返回格式异常: ' . $result);
+        try {
+            $result = self::httpPostJson($url, $body);
+            $res = json_decode($result, true);
+            if (!is_array($res)) {
+                throw new MonthPayException('获取 accessToken 返回格式异常: ' . $result);
+            }
+            if (($res['errCode'] ?? '') !== '0000') {
+                throw new MonthPayException('获取 accessToken 失败: ' . ($res['errInfo'] ?? '未知错误'));
+            }
+            if (empty($res['accessToken'])) {
+                throw new MonthPayException('获取 accessToken 失败：响应缺少 accessToken');
+            }
+        } catch (\Throwable $e) {
+            $this->writeExchangeLog('accessToken', $body, [
+                'response' => $result,
+            ], $e->getMessage(), $requestTime);
+            throw $e;
         }
-        if (($res['errCode'] ?? '') !== '0000') {
-            throw new MonthPayException('获取 accessToken 失败: ' . ($res['errInfo'] ?? '未知错误'));
-        }
-        if (empty($res['accessToken'])) {
-            throw new MonthPayException('获取 accessToken 失败：响应缺少 accessToken');
-        }
+        $this->writeExchangeLog('accessToken', $body, $result, null, $requestTime);
         return (string)$res['accessToken'];
     }
 
@@ -290,32 +302,37 @@ class UnionpayRequestBuilder
         }
         $plainJson  = json_encode($payload, JSON_UNESCAPED_UNICODE);
         $cipherB64  = $this->aesEncryptEcbBase64($plainJson);
-        $this->log->info('SM4 加密请求（idx 列表）: ' . json_encode(
-            array_map(function ($p) { return $p['key']; }, $payload),
-            JSON_UNESCAPED_UNICODE
-        ));
 
-        // 3) POST 远端 SM4 加密服务
-        $rawResp = self::httpPostRaw($encryptUrl, $cipherB64);
-        $resp    = json_decode($rawResp, true);
-        if (!is_array($resp) || !isset($resp['code']) || (int)$resp['code'] !== 200 || !isset($resp['data'])) {
-            throw new MonthPayException('SM4 远端加密失败：' . $rawResp);
-        }
+        // 3) POST 远端 SM4 加密服务；HTTP 每次交换统一记录一次。
+        $rawResp = null;
+        $request = ['url' => $encryptUrl, 'body' => $cipherB64];
+        $requestTime = date('c');
+        try {
+            $rawResp = self::httpPostRaw($encryptUrl, $cipherB64);
+            $resp = json_decode($rawResp, true);
+            if (!is_array($resp) || !isset($resp['code']) || (int)$resp['code'] !== 200 || !isset($resp['data'])) {
+                throw new MonthPayException('SM4 远端加密失败：' . $rawResp);
+            }
 
-        // 4) 按 idx 回填密文
-        $idx2cipher = [];
-        foreach ($resp['data'] as $row) {
-            if (!isset($row['key'], $row['data'])) {
-                continue;
+            // 4) 按 idx 回填密文
+            $idx2cipher = [];
+            foreach ($resp['data'] as $row) {
+                if (!isset($row['key'], $row['data'])) {
+                    continue;
+                }
+                $idx2cipher[(string)$row['key']] = (string)$row['data'];
             }
-            $idx2cipher[(string)$row['key']] = (string)$row['data'];
-        }
-        foreach ($pending as $item) {
-            if (!isset($idx2cipher[$item['idx']])) {
-                throw new MonthPayException("SM4 远端加密响应缺少 idx={$item['idx']} 的密文");
+            foreach ($pending as $item) {
+                if (!isset($idx2cipher[$item['idx']])) {
+                    throw new MonthPayException("SM4 远端加密响应缺少 idx={$item['idx']} 的密文");
+                }
+                $this->setNestedField($data, $item['field'], $idx2cipher[$item['idx']]);
             }
-            $this->setNestedField($data, $item['field'], $idx2cipher[$item['idx']]);
+        } catch (\Throwable $e) {
+            $this->writeExchangeLog('SM4 加密', $request, ['raw' => $rawResp], $e->getMessage(), $requestTime);
+            throw $e;
         }
+        $this->writeExchangeLog('SM4 加密', $request, ['raw' => $rawResp], null, $requestTime);
     }
 
     /**
@@ -379,11 +396,20 @@ class UnionpayRequestBuilder
         if ($aesKey === '') {
             throw new MonthPayException('SM4 远端解密缺少 config[sm4_aes_key]');
         }
-        $rawResp  = self::httpPostRaw($decryptUrl, $cipherB64);
-        $resp     = json_decode($rawResp, true);
-        if (!is_array($resp) || !isset($resp['code']) || (int)$resp['code'] !== 200 || !isset($resp['data'])) {
-            throw new MonthPayException('SM4 远端解密失败：' . $rawResp);
+        $requestTime = date('c');
+        $request = ['url' => $decryptUrl, 'body' => $cipherB64];
+        $rawResp = null;
+        try {
+            $rawResp = self::httpPostRaw($decryptUrl, $cipherB64);
+            $resp = json_decode($rawResp, true);
+            if (!is_array($resp) || !isset($resp['code']) || (int)$resp['code'] !== 200 || !isset($resp['data'])) {
+                throw new MonthPayException('SM4 远端解密失败：' . $rawResp);
+            }
+        } catch (\Throwable $e) {
+            $this->writeExchangeLog('SM4 远程解密', $request, ['raw' => $rawResp], $e->getMessage(), $requestTime);
+            throw $e;
         }
+        $this->writeExchangeLog('SM4 远程解密', $request, ['raw' => $rawResp], null, $requestTime);
         return is_array($resp['data'])
             ? json_encode($resp['data'], JSON_UNESCAPED_UNICODE)
             : (string)$resp['data'];
@@ -472,15 +498,41 @@ class UnionpayRequestBuilder
 
     private function sendAndHandle(string $url, array $data, array $headers, string $action, bool $decryptResponse = false): array
     {
-        $this->log->info('请求 ' . $action . ' 参数: ' . json_encode($data, JSON_UNESCAPED_UNICODE));
-        $result = self::httpPostJson($url, $data, $headers);
-        $this->log->info('请求 ' . $action . ' 返回: ' . $result);
-
-        $res = json_decode($result, true);
-        if (!is_array($res)) {
-            throw new MonthPayException('接口返回格式异常: ' . $result);
+        $result = null;
+        $requestTime = date('c');
+        try {
+            $result = self::httpPostJson($url, $data, $headers);
+            $res = json_decode($result, true);
+            if (!is_array($res)) {
+                throw new MonthPayException('接口返回格式异常: ' . $result);
+            }
+            $handled = $this->handleResponse($res, $action, $decryptResponse);
+        } catch (\Throwable $e) {
+            $this->writeExchangeLog($action, $data, [
+                'response' => $result,
+            ], $e->getMessage(), $requestTime);
+            throw $e;
         }
-        return $this->handleResponse($res, $action, $decryptResponse);
+        $this->writeExchangeLog($action, $data, ['raw' => $result, 'processed' => $handled], null, $requestTime);
+        return $handled;
+    }
+
+    private function writeExchangeLog(string $action, array $request, $response, $error = null, $requestTime = null): void
+    {
+        try {
+            if ($this->logExchange !== null) {
+                call_user_func($this->logExchange, $action, $request, $response, $error, $requestTime);
+            } else {
+                $message = '请求 ' . $action . ' 时间: ' . $requestTime . ' 参数: ' . json_encode($request, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . ' 返回: ' . json_encode($response, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+                if ($error !== null) {
+                    $this->log->error($message . ' 错误: ' . $error, ['request_time' => $requestTime]);
+                } else {
+                    $this->log->info($message, ['request_time' => $requestTime]);
+                }
+            }
+        } catch (\Throwable $logException) {
+            // 日志故障不能覆盖业务结果或原始业务异常。
+        }
     }
 
     /**
@@ -545,35 +597,38 @@ class UnionpayRequestBuilder
         }
         $plainJson  = json_encode($payload, JSON_UNESCAPED_UNICODE);
         $cipherB64  = $this->aesEncryptEcbBase64($plainJson);   // 注：远端解密服务入参也是 AES 包裹
-        $this->log->info('SM4 响应解密（idx 列表）: ' . json_encode(
-            array_map(function ($p) { return $p['idxValue']; }, $pending),
-            JSON_UNESCAPED_UNICODE
-        ));
 
-        // 3) POST 远端 SM4 解密服务
-        $rawResp = self::httpPostRaw($decryptUrl, $cipherB64);
-        $this->log->info('SM4 远端解密响应：' . $rawResp);
-        $respData = json_decode($rawResp, true);
-        if (!is_array($respData) || !isset($respData['code']) || (int)$respData['code'] !== 200 || !isset($respData['data']) || !is_array($respData['data'])) {
-            throw new MonthPayException('SM4 远端解密失败：' . $rawResp);
-        }
-
-        // 5) 按 idx 把明文回填到原位置（xxxEnc 替换为明文，xxxIdx 删除）
-        $idx2plain = [];
-        foreach ($respData['data'] as $row) {
-            if (isset($row['key'], $row['data'])) {
-                $idx2plain[(string)$row['key']] = (string)$row['data'];
+        // 3) POST 远端 SM4 解密服务；HTTP 每次交换统一记录一次。
+        $rawResp = null;
+        $request = ['url' => $decryptUrl, 'body' => $cipherB64];
+        $requestTime = date('c');
+        try {
+            $rawResp = self::httpPostRaw($decryptUrl, $cipherB64);
+            $respData = json_decode($rawResp, true);
+            if (!is_array($respData) || !isset($respData['code']) || (int)$respData['code'] !== 200 || !isset($respData['data']) || !is_array($respData['data'])) {
+                throw new MonthPayException('SM4 远端解密失败：' . $rawResp);
             }
-        }
-        foreach ($pending as $p) {
-            if (!isset($idx2plain[$p['idxValue']])) {
-                throw new MonthPayException("SM4 远端解密响应缺少 idx={$p['idxValue']} 的明文");
+            // 5) 按 idx 把明文回填到原位置（xxxEnc 替换为明文，xxxIdx 删除）
+            $idx2plain = [];
+            foreach ($respData['data'] as $row) {
+                if (isset($row['key'], $row['data'])) {
+                    $idx2plain[(string)$row['key']] = (string)$row['data'];
+                }
             }
-            // 回填明文到 xxxEnc 字段
-            $this->writeNestedField($res, $p['encPath'], $idx2plain[$p['idxValue']]);
-            // 删除对应的 xxxIdx 字段
-            $this->deleteNestedField($res, $p['idxPath']);
+            foreach ($pending as $p) {
+                if (!isset($idx2plain[$p['idxValue']])) {
+                    throw new MonthPayException("SM4 远端解密响应缺少 idx={$p['idxValue']} 的明文");
+                }
+                // 回填明文到 xxxEnc 字段
+                $this->writeNestedField($res, $p['encPath'], $idx2plain[$p['idxValue']]);
+                // 删除对应的 xxxIdx 字段
+                $this->deleteNestedField($res, $p['idxPath']);
+            }
+        } catch (\Throwable $e) {
+            $this->writeExchangeLog('SM4 响应解密', $request, ['raw' => $rawResp], $e->getMessage(), $requestTime);
+            throw $e;
         }
+        $this->writeExchangeLog('SM4 响应解密', $request, ['raw' => $rawResp], null, $requestTime);
     }
 
     /**

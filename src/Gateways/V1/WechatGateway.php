@@ -67,9 +67,14 @@ class WechatGateway extends AbstractGateway
     {
         Validator::validateRequiredFields($params, ['out_contract_code','out_user_code','b_name','s_time','e_time','renewal_status','withhold_log','plan_id']);
         $params = $this->commParam($params);
-        $this->logRequest('h5Sign', $params);
-        $response = $this->httpClient->post(self::URL_H5_SIGN,$params);
-        $this->logResponse('h5Sign', $response);
+        $requestTime = date('c');
+        try {
+            $response = $this->httpClient->post(self::URL_H5_SIGN,$params);
+        } catch (\Throwable $exception) {
+            $this->logExchangeError('h5Sign', $params, $exception->getMessage(), $requestTime);
+            throw $exception;
+        }
+        $this->logExchange('h5Sign', $params, $response, $requestTime);
         return json_decode($response, true);
     }
 
@@ -82,9 +87,14 @@ class WechatGateway extends AbstractGateway
     {
         Validator::validateRequiredFields($params, ['out_contract_code','out_user_code','b_name','s_time','e_time','renewal_status','withhold_log','plan_id','openid']);
         $params = $this->commParam($params,true);
-        $this->logRequest('wxSign', $params);
-        $response = $this->httpClient->post(self::URL_WX_SIGN,$params);
-        $this->logResponse('wxSign', $response);
+        $requestTime = date('c');
+        try {
+            $response = $this->httpClient->post(self::URL_WX_SIGN,$params);
+        } catch (\Throwable $exception) {
+            $this->logExchangeError('wxSign', $params, $exception->getMessage(), $requestTime);
+            throw $exception;
+        }
+        $this->logExchange('wxSign', $params, $response, $requestTime);
         return json_decode($response, true);
     }
 
@@ -97,9 +107,14 @@ class WechatGateway extends AbstractGateway
     {
         Validator::validateRequiredFields($params, ['out_contract_code','out_user_code','b_name','s_time','e_time','renewal_status','withhold_log','plan_id','openid']);
         $params = $this->commParam($params,true);
-        $this->logRequest('wxMini', $params);
-        $response = $this->httpClient->post(self::URL_MINI_SIGN,$params);
-        $this->logResponse('wxMini', $response);
+        $requestTime = date('c');
+        try {
+            $response = $this->httpClient->post(self::URL_MINI_SIGN,$params);
+        } catch (\Throwable $exception) {
+            $this->logExchangeError('wxMini', $params, $exception->getMessage(), $requestTime);
+            throw $exception;
+        }
+        $this->logExchange('wxMini', $params, $response, $requestTime);
         return json_decode($response, true);
     }
 
@@ -117,9 +132,14 @@ class WechatGateway extends AbstractGateway
             ]
         ];
         $url = self::URL_WITHHOLDING.$params['agreement_no'].'/policy-period-id/'.$params['period'].'/schedule';
-        $this->logRequest('preDeduct', $data);
-        $response = $this->httpClient->post($url, $data);
-        $this->logResponse('preDeduct', $response);
+        $requestTime = date('c');
+        try {
+            $response = $this->httpClient->post($url, $data);
+        } catch (\Throwable $exception) {
+            $this->logExchangeError('preDeduct', $data, $exception->getMessage(), $requestTime);
+            throw $exception;
+        }
+        $this->logExchange('preDeduct', $data, $response, $requestTime);
         return json_decode($response, true);
     }
 
@@ -142,9 +162,14 @@ class WechatGateway extends AbstractGateway
                 'total'=>Utils::yuanToCent($params['expect_money']),
             ]
         ];
-        $this->logRequest('deductMoney', $data);
-        $return_info = $this->httpClient->post(self::URL_DEDUCT_MONEY, $data);
-        $this->logResponse('deductMoney', $return_info);
+        $requestTime = date('c');
+        try {
+            $return_info = $this->httpClient->post(self::URL_DEDUCT_MONEY, $data);
+        } catch (\Throwable $exception) {
+            $this->logExchangeError('deductMoney', $data, $exception->getMessage(), $requestTime);
+            throw $exception;
+        }
+        $this->logExchange('deductMoney', $data, $return_info, $requestTime);
         return $return_info;
     }
 
@@ -156,9 +181,14 @@ class WechatGateway extends AbstractGateway
      * 公共请求
      */
     public function publicRequest(array $param, string $url, string $action){
-        $this->logRequest($action, $param);
-        $return_info = $this->httpClient->post($url, $param);
-        $this->logResponse($action, $return_info);
+        $requestTime = date('c');
+        try {
+            $return_info = $this->httpClient->post($url, $param);
+        } catch (\Throwable $exception) {
+            $this->logExchangeError($action, $param, $exception->getMessage(), $requestTime);
+            throw $exception;
+        }
+        $this->logExchange($action, $param, $return_info, $requestTime);
         return json_decode($return_info, true);
     }
 
@@ -178,9 +208,15 @@ class WechatGateway extends AbstractGateway
      */
     public function relieveAppoint(int $plan_id,string $out_contract_code,string $remark = '用户解约'){
         $url = self::URL_RELIEVE_APPOINT.$plan_id.'/out-contract-code/'.$out_contract_code.'/terminate';
-        $this->logRequest('解约relieveAppoint', [$url]);
-        $return_info = $this->httpClient->post($url, ['contract_termination_remark'=>$remark]);
-        $this->logResponse('relieveAppoint', $return_info);
+        $request = ['url' => $url, 'contract_termination_remark' => $remark];
+        $requestTime = date('c');
+        try {
+            $return_info = $this->httpClient->post($url, ['contract_termination_remark' => $remark]);
+        } catch (\Throwable $exception) {
+            $this->logExchangeError('relieveAppoint', $request, $exception->getMessage(), $requestTime);
+            throw $exception;
+        }
+        $this->logExchange('relieveAppoint', $request, $return_info, $requestTime);
         return $return_info;
     }
 

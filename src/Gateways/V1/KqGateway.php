@@ -470,28 +470,28 @@ class KqGateway extends AbstractGateway
             'head' => $head,
             'requestBody' => $requestBody,
         ];
-        $this->logRequest($action, ['head' => $head, 'body' => $body]);
+        $requestLog = ['head' => $head, 'body' => $body];
+        $requestTime = date('c');
+        try {
+            // 发送HTTP请求
+            $response = $this->httpPost($this->config['request_url'], json_encode($request, JSON_UNESCAPED_UNICODE));
 
-        // 发送HTTP请求
-        $response = $this->httpPost($this->config['request_url'], json_encode($request, JSON_UNESCAPED_UNICODE));
-
-        $this->logResponse($action, $response);
-
-        // 解析响应
-        $respArr = json_decode($response, true);
-
-        if (!is_array($respArr) || !isset($respArr['head'])) {
-            throw new MonthPayException('快钱接口返回格式异常', '-1');
+            // 解析响应
+            $respArr = json_decode($response, true);
+            if (!is_array($respArr) || !isset($respArr['head'])) {
+                throw new MonthPayException('快钱接口返回格式异常', '-1');
+            }
+            $signedData = $respArr['responseBody']['signedData'] ?? '';
+            $envelopedData = $respArr['responseBody']['envelopedData'] ?? '';
+            $decryptBody = $this->unseal($signedData, $envelopedData);
+            $decryptArr = json_decode($decryptBody, true);
+        } catch (\Throwable $exception) {
+            $this->logExchangeError($action, $requestLog, $exception->getMessage(), $requestTime);
+            throw $exception;
         }
+        $this->logExchange($action, $requestLog, ['原始响应' => $response, '解密响应' => $decryptArr], $requestTime);
+
         // PKI解密验签：商户私钥解密 + 快钱公钥验签
-        $signedData = $respArr['responseBody']['signedData'] ?? '';
-        $envelopedData = $respArr['responseBody']['envelopedData'] ?? '';
-
-        $decryptBody = $this->unseal($signedData, $envelopedData);
-
-        $decryptArr = json_decode($decryptBody, true);
-        $this->logResponse($action . '_解密', $decryptArr);
-
         $respCode = $decryptArr['bizResponseCode'] ?? '';
 
         if ($respCode !== '0000') {

@@ -224,19 +224,16 @@ class BaofuGateway extends AbstractGateway
             'data_type'    => 'json',
             'data_content' => $encrypted,
         ];
-        $this->logRequest('退费请求报文(明文):', $content);
-        $this->logRequest('退费请求报文(密文):', $payload);
-
-        $result = Utils::httpCurl($this->config['refund_url'], $payload);
-
-        $this->logResponse('退费返回报文(密文):', $result);
-
-        $decrypted = RSAUtil::decryptByCERFile(
-            $result,
-            $this->config['public_key']
-        );
-
-        $this->logResponse('退费返回报文(明文):', $decrypted);
+        $requestLog = ['明文' => $content, '密文' => $payload];
+        $requestTime = date('c');
+        try {
+            $result = Utils::httpCurl($this->config['refund_url'], $payload);
+            $decrypted = RSAUtil::decryptByCERFile($result, $this->config['public_key']);
+        } catch (\Throwable $exception) {
+            $this->logExchangeError('退费', $requestLog, $exception->getMessage(), $requestTime);
+            throw $exception;
+        }
+        $this->logExchange('退费', $requestLog, ['密文' => $result, '明文' => $decrypted], $requestTime);
 
         return json_decode($decrypted, true);
     }
@@ -260,13 +257,16 @@ class BaofuGateway extends AbstractGateway
      */
     protected function request(array $params, string $url, string $action, string $method = 'post')
     {
-        $this->logRequest($action, $params);
-
-        $result = $method === 'post'
-            ? Utils::httpCurl($url, $params)
-            : Utils::curl_get($url, $params);
-
-        $this->logResponse($action, $result);
+        $requestTime = date('c');
+        try {
+            $result = $method === 'post'
+                ? Utils::httpCurl($url, $params)
+                : Utils::curl_get($url, $params);
+        } catch (\Throwable $exception) {
+            $this->logExchangeError($action, $params, $exception->getMessage(), $requestTime);
+            throw $exception;
+        }
+        $this->logExchange($action, $params, $result, $requestTime);
 
         return $this->handleResponse($result);
     }

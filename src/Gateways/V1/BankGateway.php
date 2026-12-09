@@ -152,9 +152,14 @@ class BankGateway extends AbstractGateway
      */
     public function publicRequest($param, $url, $action)
     {
-        $this->logRequest($action, $param);
-        $result = $this->httpCurl($url, $param, $this->token);
-        $this->logResponse($action, $result);
+        $requestTime = date('c');
+        try {
+            $result = $this->httpCurl($url, $param, $this->token);
+        } catch (\Throwable $exception) {
+            $this->logExchangeError($action, $param, $exception->getMessage(), $requestTime);
+            throw $exception;
+        }
+        $this->logExchange($action, $param, $result, $requestTime);
         return $result;
     }
 
@@ -172,9 +177,14 @@ class BankGateway extends AbstractGateway
             'grant_type' => 'client_credentials',//grant_type
             'scope' => 'snsapi_openid',//作用域
         ];
-        $this->logRequest('getToken', $param);
-        $result = $this->httpCurls($this->config['token_url'], $param);
-        $this->logResponse('getToken', $result);
+        $requestTime = date('c');
+        try {
+            $result = $this->httpCurls($this->config['token_url'], $param);
+        } catch (\Throwable $exception) {
+            $this->logExchangeError('getToken', $param, $exception->getMessage(), $requestTime);
+            throw $exception;
+        }
+        $this->logExchange('getToken', $param, $result, $requestTime);
         $result = json_decode($result, true);
         if (empty($result['access_token'])) {
             throw new MonthPayException("token获取失败");

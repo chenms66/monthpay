@@ -18,14 +18,18 @@ class HelipayRequestBuilder
     /** @var \Monolog\Logger 日志 */
     private $log;
 
+    /** @var callable|null */
+    private $logExchange;
+
     /**
      * @param array $config 配置
      * @param \Monolog\Logger $log 日志实例
      */
-    public function __construct(array $config, $log)
+    public function __construct(array $config, $log, ?callable $logExchange = null)
     {
         $this->config = $config;
         $this->log = $log;
+        $this->logExchange = $logExchange;
     }
 
     /**
@@ -86,6 +90,7 @@ class HelipayRequestBuilder
             ),
             $this->config['sm2_user_id']
         );
+
         return $this->sendAndHandle($data, $action);
     }
 
@@ -138,15 +143,38 @@ class HelipayRequestBuilder
      */
     private function sendAndHandle(array $data, string $action)
     {
-        $result = $this->request($data, $this->config['api_url'], $action);
-        $res = json_decode($result, true);
-        if (!is_array($res)) {
-            throw new MonthPayException('接口返回格式异常: ' . $result);
+        $result = null;
+        $requestTime = date('c');
+        try {
+            $result = $this->request($data, $this->config['api_url'], $action);
+            $res = json_decode($result, true);
+            if (!is_array($res)) {
+                throw new MonthPayException('接口返回格式异常: ' . $result);
+            }
+            $this->handleResponse($res);
+        } catch (\Throwable $e) {
+            $this->writeExchangeLog($action, $data, [
+                'response' => $result,
+            ], $e->getMessage(), $requestTime);
+            throw $e;
         }
-
-        $this->handleResponse($res);
-
+        $this->writeExchangeLog($action, $data, $result, null, $requestTime);
         return $res;
+    }
+
+    private function writeExchangeLog(string $action, array $request, $response, $error = null, $requestTime = null): void
+    {
+        try {
+            if ($this->logExchange !== null) {
+                call_user_func($this->logExchange, $action, $request, $response, $error, $requestTime);
+            } elseif ($error === null) {
+                $this->log->info('请求 ' . $action . ' 时间: ' . $requestTime . ' 参数: ' . json_encode($request, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . ' 返回: ' . $response, ['request_time' => $requestTime]);
+            } else {
+                $this->log->error('请求 ' . $action . ' 时间: ' . $requestTime . ' 参数: ' . json_encode($request, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . ' 返回: ' . json_encode($response, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . ' 异常: ' . $error, ['request_time' => $requestTime]);
+            }
+        } catch (\Throwable $logException) {
+            // 日志故障不能覆盖业务结果或原始业务异常。
+        }
     }
 
     /**
@@ -160,13 +188,7 @@ class HelipayRequestBuilder
      */
     private function request(array $params, string $url, string $action)
     {
-        $this->log->info('请求 ' . $action . ' 参数: ' . json_encode($params, JSON_UNESCAPED_UNICODE));
-
-        $result = Utils::httpCurl($url, $params);
-
-        $this->log->info('请求 ' . $action . ' 返回: ' . $result);
-
-        return $result;
+        return Utils::httpCurl($url, $params);
     }
 
     /**

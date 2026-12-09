@@ -311,9 +311,14 @@ class SuningGateway extends AbstractGateway
      */
     protected function request(array $params, $url, $action)
     {
-        $this->logRequest($action, $params);
-        $result = $this->sendJsonRequest($url, $params);
-        $this->logResponse($action, $result);
+        $requestTime = date('c');
+        try {
+            $result = $this->sendJsonRequest($url, $params);
+        } catch (\Throwable $exception) {
+            $this->logExchangeError($action, $params, $exception->getMessage(), $requestTime);
+            throw $exception;
+        }
+        $this->logExchange($action, $params, $result, $requestTime);
 
         $res = json_decode($result, true);
         if (!is_array($res)) {

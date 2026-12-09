@@ -60,7 +60,13 @@ class HelipayGateway extends AbstractGateway
     public function __construct(array $config, string $logPath)
     {
         parent::__construct('helipay', $config, $logPath);
-        $this->builder = new HelipayRequestBuilder($config, $this->log);
+        $this->builder = new HelipayRequestBuilder($config, $this->log, function ($action, $request, $response, $error = null, $requestTime = null) {
+            if ($error === null) {
+                $this->logExchange($action, $request, $response, $requestTime);
+            } else {
+                $this->logExchangeError($action, $request, ['error' => $error, 'response' => $response], $requestTime);
+            }
+        });
     }
 
     /**

@@ -359,7 +359,7 @@ class YeepayGateway extends AbstractGateway
      */
     protected function request(array $params, string $apiPath, string $action)
     {
-        $this->logRequest($action, $params);
+        $requestLog = $params;
         // 生成请求ID和时间戳
         $requestId = $this->generateUuid();
         $timestamp = gmdate('Y-m-d\TH:i:s\Z', time());
@@ -372,22 +372,29 @@ class YeepayGateway extends AbstractGateway
             $v = urlencode($v);
         }
         $body = http_build_query($params, '', '&');
-        $rawResponse = $this->curlPostForm($url, $body, $headers);
-        // 解析响应
-        $result = json_decode($rawResponse, true);
+        $requestTime = date('c');
+        try {
+            $rawResponse = $this->curlPostForm($url, $body, $headers);
+            // 解析响应
+            $result = json_decode($rawResponse, true);
 
-        if (json_last_error() !== JSON_ERROR_NONE) {
-            $this->log->error("JSON解析错误: " . json_last_error_msg() . ", 原始响应: " . $rawResponse);
-            throw new MonthPayException('接口返回格式异常: ' . json_last_error_msg());
-        }
+            if (json_last_error() !== JSON_ERROR_NONE) {
+                throw new MonthPayException('接口返回格式异常: ' . json_last_error_msg());
+            }
 
-        if (!is_array($result)) {
-            $this->log->error("响应不是数组: " . $rawResponse);
-            throw new MonthPayException('接口返回格式异常');
+            if (!is_array($result)) {
+                throw new MonthPayException('接口返回格式异常');
+            }
+        } catch (\Throwable $exception) {
+            $this->logExchangeError($action, $requestLog, [
+                'error' => $exception->getMessage(),
+                'response' => isset($rawResponse) ? $rawResponse : null,
+            ], $requestTime);
+            throw $exception;
         }
         $this->log->debug("Raw Response 原始响应: " . $rawResponse);
 
-        $this->logResponse($action, $result);
+        $this->logExchange($action, $requestLog, ['原始响应' => $rawResponse, '解析响应' => $result], $requestTime);
 
         return $this->handleResponse($result);
     }
