@@ -220,7 +220,7 @@ class HelipayRequestBuilder
         }
 
         $sign = $res['sign'];
-        $excludeFields = ['sign', 'signatureType', 'smsStatus', 'smsMsg', 'smsConfirm', 'ruleJson', 'receiverFee', 'offlineFee', 'presetSplitAmount','unTransId','splittableAmount','payTransId','smallSumFlag','encryptionKey'];
+        $excludeFields = ['sign', 'signatureType', 'smsStatus', 'smsMsg', 'smsConfirm', 'ruleJson', 'receiverFee', 'offlineFee', 'presetSplitAmount','unTransId','splittableAmount','payTransId','smallSumFlag','encryptionKey','refundWay'];
 
         $signFields = [];
         foreach ($res as $key => $value) {
